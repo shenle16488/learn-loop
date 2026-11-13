@@ -1,0 +1,79 @@
+server:
+  port: 9090
+
+spring:
+  application:
+    name: learn-loop
+
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:172.21.249.229}:${MYSQL_PORT:3306}/learn_loop?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USER:learnloop}
+    password: ${MYSQL_PASSWORD:learnloop123}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # 启动时连接外部数据库最多等 5s，避免不可达时卡住默认 30s
+      connection-timeout: 5000
+      validation-timeout: 3000
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    # 迁移脚本正文含 ${} 等教学示例文本，关闭占位符替换避免被误解析
+    placeholder-replacement: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:172.21.249.229}
+      port: ${REDIS_PORT:6379}
+      # 建立连接/命令执行都设短超时，外部 Redis 不可达时快速失败而不是长时间挂起
+      timeout: 3s
+      connect-timeout: 3s
+
+  threads:
+    virtual:
+      enabled: true
+
+  ai:
+    openai:
+      base-url: https://open.bigmodel.cn/api/paas/v4
+      api-key: ${ZHIPU_API_KEY:sk-demo}
+      chat:
+        completions-path: /chat/completions
+        options:
+          model: glm-4-flash-250414
+          temperature: 0.3
+      embedding:
+        embeddings-path: /embeddings
+        options:
+          model: embedding-3
+
+    vectorstore:
+      qdrant:
+        # Spring AI 1.0.1 中这些配置直接挂在 qdrant 下（没有 client 这一层）
+        # Qdrant gRPC 端口是 6334；6333 是 REST 端口，写成 6333 会连接失败
+        host: ${QDRANT_HOST:172.21.249.229}
+        port: ${QDRANT_PORT:6334}
+        collection-name: knowledge_chunks
+        # 关闭启动时自动建表，避免启动阶段阻塞在 Qdrant 连接上；
+        # collection 已存在时无需再建，首次部署可临时设为 true。
+        initialize-schema: ${QDRANT_INIT_SCHEMA:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+logging:
+  level:
+    com.learnloop: INFO
+    org.springframework.ai: WARN

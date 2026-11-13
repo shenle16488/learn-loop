@@ -1,0 +1,20 @@
+target/
+*.class
+*.log
+.idea/
+*.iml
+.vscode/
+.DS_Store
+.mvn/
+mvnw
+mvnw.cmd
+
+# jar 解压残留（替换静态资源时的中间产物）
+/BOOT-INF/
+/META-INF/
+/org/
+/static/
+
+# 本地运维临时脚本与日志备份
+/*.ps1
+*.log.bak-*

@@ -1,0 +1,87 @@
+-- V31: Spring Boot 3.x 练习题（12 道）
+INSERT INTO question (id, knowledge_point_id, type, difficulty, stem, options, reference_answer, scoring_rubric, source, status) VALUES
+
+-- ========== Domain 82: Spring Boot 3.x 新特性 ==========
+(5921, 1552, 'SHORT_ANSWER', 4,
+'请列出 Spring Boot 2.x 到 3.x 迁移必须改的 5 个破坏性变更，并说明迁移工具和策略。',
+NULL,
+'5 个核心破坏性变更：①Jakarta EE 包名：javax.* → jakarta.*，贯穿 Servlet、Validation、Persistence 等代码；②最低 Java 17 基线：Boot 3 不再支持 Java 8/11；③Spring Security 6 配置方式变化：WebSecurityConfigurerAdapter 被移除，改为声明 SecurityFilterChain Bean；④自动配置导入文件变化：从 META-INF/spring.factories 转向 META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports，Boot 2.7 可用于过渡，Boot 3 要求使用新格式注册自动配置；⑤Spring Cloud 版本要匹配：Boot 3 初期对应 Cloud 2022.x+（Leyton），具体小版本必须查阅官方版本矩阵。迁移工具可使用 OpenRewrite 的 Spring Boot 升级 Recipe 自动处理大量重复修改。迁移策略：新项目直接选择受支持的 Boot 3.x；老项目先升级到 Boot 2.7 并解决弃用警告，再升级到目标 Boot 3.x，同时升级 JDK、Spring Cloud 和第三方依赖，运行完整测试。',
+'["Jakarta EE javax→jakarta最核心","Java 17最低要求","Spring Security 6配置变化","自动配置imports文件位置变化","Spring Cloud版本匹配","OpenRewrite自动迁移工具"]',
+'HUMAN', 'APPROVED'),
+
+(5922, 1552, 'MULTIPLE_CHOICE', 4,
+'关于 Spring Boot 3.x 迁移，以下说法正确的是？',
+'["javax.servlet 包名在 Boot 3 中变为 jakarta.servlet","Spring Security 6 中 WebSecurityConfigurerAdapter 可以继续使用且不影响功能","Bootstrap 机制在 Boot 3.4 中需要显式开启，例如添加 spring-cloud-starter-bootstrap 依赖","Boot 3.5 的 TaskExecutor 只保留 applicationTaskExecutor，taskExecutor 别名被移除"]',
+'1,3,4',
+'["Jakarta迁移正确","WebSecurityConfigurerAdapter已被移除，不能继续使用","Bootstrap显式开启","TaskExecutor别名变化"]',
+'HUMAN', 'APPROVED'),
+
+(5923, 1553, 'SHORT_ANSWER', 5,
+'Spring Boot 3 Native Image 是什么？它的 GraalVM 编译流程与 Spring AOT 分别做了什么？有哪些关键限制（至少 3 个）？',
+NULL,
+'Native Image 是 GraalVM 把应用提前编译成独立可执行文件的技术，通常可实现毫秒级启动并降低运行内存占用，但构建时间更长。编译流程：源码编译为 .class → Spring AOT 提前处理应用上下文并生成优化后的代码与 Runtime Hints → GraalVM native-image 进行静态分析和编译 → 生成可执行文件。Spring AOT 做的工作包括：①在构建时确定大量自动配置和 Bean 定义，减少运行时处理；②生成 Runtime Hints，告诉编译器哪些类、方法和资源需要支持反射、动态代理、序列化等；③为动态特性生成可在原生镜像中使用的替代代码。关键限制：①动态类加载和运行时字节码增强难以静态分析，需要额外适配；②反射受到限制，需要通过 @RegisterForReflection 或 RuntimeHints 注册；③动态代理需要提前声明代理接口；④JVM Agent 及部分运行时诊断能力不能直接沿用。Spring Data、Spring Security 等生态组件已做大量适配，但 Dubbo、RocketMQ 等包含较多动态行为的第三方库仍需逐项验证兼容性或提供额外 Hints，不能默认全部可用。',
+'["Native Image定义+启动/内存优势","编译流程三步","Spring AOT提前处理配置并生成Runtime Hints","至少3个限制:动态类加载/反射/代理/JVM Agent","已知适配情况与第三方库验证"]',
+'HUMAN', 'APPROVED'),
+
+(5924, 1553, 'MULTIPLE_CHOICE', 4,
+'关于 Spring Boot 3 Native Image，以下说法正确的是？',
+'["Native Image 启动时间可以到毫秒级，但编译时间通常比传统 JAR 长","Spring Boot 3 的 AOT 处理可独立使用，不一定要生成 Native Image","RuntimeHints 是注册反射、代理等动态特性元数据的关键手段","所有第三方库都支持 Native Image，包括 Dubbo 与 RocketMQ"]',
+'1,2,3',
+'["启动快但编译慢正确","AOT可单独使用，不一定要Native Image正确","RuntimeHints用于注册动态特性元数据正确","使用大量动态特性的第三方库需要适配，不能认为全部支持"]',
+'HUMAN', 'APPROVED'),
+
+(5925, 1554, 'MULTIPLE_CHOICE', 4,
+'关于 Spring Boot 3.2+ 虚拟线程，以下说法正确的是？',
+'["虚拟线程 lightweight，可同时存在百万级实例，而平台线程通常远少于此数量级","Spring Boot 3.2+ 配置 spring.threads.virtual.enabled=true 可自动启用虚拟线程支持","在受影响的 JDK 中，虚拟线程在 synchronized 块内阻塞可能 Pin 住载体线程","虚拟线程的计算性能总比平台线程好，适合所有场景"]',
+'1,2,3',
+'["虚拟线程可大规模创建正确","Boot 3.2+配置启用正确","synchronized阻塞可能Pin载体线程，需结合JDK版本理解","虚拟线程主要改善IO密集任务吞吐，不会让CPU计算本身更快"]',
+'HUMAN', 'APPROVED'),
+
+(5926, 1554, 'SHORT_ANSWER', 4,
+'虚拟线程和平台线程有什么本质区别？Spring Boot 3.2 开启虚拟线程后，哪些组件会自动使用虚拟线程？synchronized 阻塞虚拟线程会有什么问题？',
+NULL,
+'本质区别：平台线程通常直接对应 OS 线程，创建和上下文切换成本较高，默认栈占用也较大；虚拟线程由 JVM 调度，在需要执行时挂载到少量载体线程上，创建成本低，适合大量并发阻塞任务。Spring Boot 3.2+ 配置 `spring.threads.virtual.enabled=true` 后，自动配置会让支持的组件使用虚拟线程，主要包括：①内嵌 Tomcat 等 Web 服务器的请求处理执行器；②@Async 默认 applicationTaskExecutor；③@Scheduled 定时任务执行器；④部分基于 Spring 执行器的异步任务。WebClient 自身的底层事件循环不能笼统认为都会因此改为虚拟线程。在受影响的 JDK 实现中，虚拟线程在 synchronized 块内发生阻塞可能 Pin（钉住）载体线程，使载体线程无法调度其他虚拟线程。应避免在同步块内做长时间 IO，必要时使用 ReentrantLock，并升级到改进相关行为的 JDK。虚拟线程适合 IO 密集型任务，计算密集型任务不会仅因使用虚拟线程而加速。',
+'["平台与虚拟线程的本质区别:OS线程与JVM调度","Boot 3.2启用后自动使用虚拟线程的主要组件","synchronized阻塞可能Pin载体线程","适用场景是IO密集而非所有场景"]',
+'HUMAN', 'APPROVED'),
+
+(5927, 1556, 'SHORT_ANSWER', 4,
+'Spring Boot 3.x 的 @ConfigurationProperties 相比 2.x 有什么增强？Bootstrap 机制在 3.4 有什么变化？Boot 3.5 的 TaskExecutor 断舍离是什么？',
+NULL,
+'@ConfigurationProperties 增强：Boot 3.x 可结合构造器绑定、Java record 与 @Validated 实现不可变配置对象和启动时校验，使配置映射更加类型安全。Bootstrap 机制变化：Boot 3.4 从默认行为改为需要显式添加 spring-cloud-starter-bootstrap 依赖，原因包括减少重复配置加载和启动开销；实际迁移时应同时核对 Spring Cloud 文档，因为 Bootstrap 主要属于 Spring Cloud 配置体系。Boot 3.5 TaskExecutor 断舍离是只保留 applicationTaskExecutor Bean，去掉旧的 taskExecutor 别名。使用 @Qualifier("taskExecutor") 的代码升级后会找不到 Bean，应改成 applicationTaskExecutor 或直接按类型注入。',
+'["@ConfigurationProperties构造器绑定+record+校验","Bootstrap显式开启","TaskExecutor只保留applicationTaskExecutor"]',
+'HUMAN', 'APPROVED'),
+
+(5928, 1557, 'SHORT_ANSWER', 4,
+'Spring Boot 3.x 统一可观测体系是怎么通过 Micrometer 实现的？Actuator 哪些端点默认暴露？如何开启 Prometheus 集成？',
+NULL,
+'Boot 3.x 以 Micrometer 统一 Metrics API，并通过 Micrometer Tracing 和日志上下文衔接 Metrics（指标）、Tracing（追踪）与 Logging（日志）。Micrometer 类似指标领域的 SLF4J，同一套 Counter、Gauge、Timer API 可对接 Prometheus、Graphite、Datadog 等不同后端。Actuator 默认只暴露 /health 与 /info，其他端点（metrics、prometheus、beans、mappings 等）需要通过 `management.endpoints.web.exposure.include` 显式开启。开启 Prometheus 集成需要添加 spring-boot-starter-actuator 与 micrometer-registry-prometheus，并暴露 `/actuator/prometheus` 端点，再配置 Prometheus scrape。自定义指标通过注入 MeterRegistry 创建 Counter、Timer、Gauge。注意 metrics 的 tag 值不能无限枚举（如 userId），否则会造成高基数和时间序列数量爆炸。',
+'["Micrometer统一指标API并衔接追踪和日志","health与info默认暴露","Prometheus集成两个依赖+端点暴露","MeterRegistry自定义指标","tag值不能无限枚举"]',
+'HUMAN', 'APPROVED'),
+
+(5929, 1558, 'MULTIPLE_CHOICE', 3,
+'关于 Spring Boot 3.4 与 3.5 的最新变化，以下说法正确的是？',
+'["Boot 3.4 内置 Spring AI Starter","Boot 3.5 的 TaskExecutor 只保留 applicationTaskExecutor","Boot 3.5 正式推出 Structured Logging API（log.atInfo().addKeyValue().log()）","Boot 3.4 的 Bootstrap 机制默认禁用，需要显式开启"]',
+'1,2,3,4',
+'["Spring AI Starter","TaskExecutor变化","Structured Logging API","Bootstrap显式开启"]',
+'HUMAN', 'APPROVED'),
+
+(5930, 1555, 'MULTIPLE_CHOICE', 4,
+'关于 Spring Boot 3.5 Structured Logging，以下说法正确的是？',
+'["结构化日志可输出 JSON 格式，每个字段带 key，机器分析效率高","结构化日志的磁盘占用可能高于精简文本格式，需要评估存储成本","新链式 API 形如 log.atInfo().addKeyValue(key, value).log()","配置结构化日志后，MDC 里的字段（如 traceId）可包含在 JSON 日志中"]',
+'1,2,3,4',
+'["JSON格式机器友好正确","存储成本是需要评估的tradeoff","链式API","MDC字段可纳入结构化日志正确"]',
+'HUMAN', 'APPROVED'),
+
+(5931, 1553, 'MULTIPLE_CHOICE', 3,
+'以下哪些 Spring Boot 生态组件已知支持 Native Image？',
+'["Spring Web MVC","Spring Data JPA + Hibernate 6","Spring Security 3.x","Dubbo（包含大量动态代理，不能默认直接支持）","Redis Lettuce 6.3+"]',
+'1,2,3,5',
+'["Web MVC正确","Spring Data JPA+Hibernate 6正确","Spring Security选项","Dubbo需要针对动态代理等能力做适配，不能默认支持","Lettuce 6.3+正确"]',
+'HUMAN', 'APPROVED'),
+
+(5932, 1552, 'MULTIPLE_CHOICE', 4,
+'关于 Spring Boot 3.x 迁移的说法，以下哪些是正确的？',
+'["OpenRewrite 的 Spring Boot 升级 Recipe 可以自动处理大量 javax→jakarta 等重复修改","Boot 2.7 是过渡版本，可用于平滑处理新旧自动配置格式","Spring Cloud 版本要和 Boot 匹配，Boot 3 初期对应 Cloud 2022.x+（Leyton）","升级 Boot 3.5 后 @Qualifier(taskExecutor) 会找不到 Bean，需改成 applicationTaskExecutor"]',
+'1,2,3,4',
+'["OpenRewrite自动迁移正确","Boot 2.7过渡升级策略正确","Cloud与Boot版本匹配正确","TaskExecutor别名变化"]',
+'HUMAN', 'APPROVED');

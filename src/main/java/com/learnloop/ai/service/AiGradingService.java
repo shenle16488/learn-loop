@@ -290,23 +290,41 @@ public class AiGradingService {
 
     /**
      * 详解生成后的确定性校验：同一组 ❌错误代码 / ✅正确代码 必须是两段真正不同的代码。
-     * 检测到雷同就先重写整个【易错点与坑】段落；仍雷同则删掉重复的那一段，
-     * 保证用户永远不会看到「错误代码 == 正确代码」这种无效对比。
+     * 三类失败都会触发 repair：
+     *   (a) 代码本体相同（靠注释/标签/空格区分）
+     *   (b) 两段都是伪代码/纯文字描述（norm 后不包含任何代码特征符号）
+     *   (c) 代码不同但都是同一行简单赋值/声明，实质等价
      */
     private String enforceMistakePairs(Question question, String detailed) {
         if (detailed == null || detailed.isBlank()) {
             return detailed;
         }
         List<String> lines = Arrays.asList(detailed.split("\\R", -1));
-        if (duplicateSpans(lines).isEmpty()) {
+        List<CodeSpan> spans = mistakeCodeSpans(lines);
+        log.info("[易错点检测] questionId={}, spans.size={}", question.getId(), spans.size());
+        for (int si = 0; si < spans.size(); si++) {
+            CodeSpan s = spans.get(si);
+            log.info("  span[{}] kind={} norm=[{}]", si, s.kind(), s.normalized());
+        }
+
+        List<Integer> dupIdx = duplicateCodeSpans(spans);
+        List<Integer> fakeIdx = fakeCodeSpans(spans);
+        log.info("[易错点检测] duplicateIdx={}, fakeIdx={}", dupIdx, fakeIdx);
+
+        if (dupIdx.isEmpty() && fakeIdx.isEmpty()) {
             return detailed;
         }
-        log.warn("详解输出存在雷同代码对，questionId={}", question.getId());
+        log.warn("详解输出存在无效代码对 questionId={} duplicateIdx={} fakeIdx={}",
+                question.getId(), dupIdx, fakeIdx);
 
         String repaired = repairMistakeSection(question, detailed);
         if (repaired != null) {
             List<String> repairedLines = Arrays.asList(repaired.split("\\R", -1));
-            if (duplicateSpans(repairedLines).isEmpty()) {
+            List<CodeSpan> repairedSpans = mistakeCodeSpans(repairedLines);
+            boolean ok = duplicateCodeSpans(repairedSpans).isEmpty() && fakeCodeSpans(repairedSpans).isEmpty();
+            log.info("[易错点检测] repair 后 duplicate={} fake={}",
+                    duplicateCodeSpans(repairedSpans).isEmpty(), fakeCodeSpans(repairedSpans).isEmpty());
+            if (ok) {
                 return repaired;
             }
             lines = repairedLines;
@@ -314,9 +332,37 @@ public class AiGradingService {
         return dropDuplicateSpans(lines);
     }
 
+    /** 「伪代码」判定：归一化后的内容里不含任何代码特征字符 */
+    private List<Integer> fakeCodeSpans(List<CodeSpan> spans) {
+        List<Integer> fake = new ArrayList<>();
+        char[] features = "{}();=@<>[]&|?!.".toCharArray();
+        for (int i = 0; i < spans.size(); i++) {
+            CodeSpan s = spans.get(i);
+            if (s.normalized() == null || s.normalized().isBlank()) {
+                fake.add(i);
+                continue;
+            }
+            boolean hasFeature = false;
+            for (char c : features) {
+                if (s.normalized().indexOf(c) >= 0) {
+                    hasFeature = true;
+                    break;
+                }
+            }
+            if (!hasFeature) {
+                fake.add(i);
+            }
+        }
+        return fake;
+    }
+
     /** 找出【易错点与坑】里「❌错误代码 紧跟 ✅正确代码、且代码本体相同」的块 */
     private List<Integer> duplicateSpans(List<String> lines) {
-        List<CodeSpan> spans = mistakeCodeSpans(lines);
+        return duplicateCodeSpans(mistakeCodeSpans(lines));
+    }
+
+    /** 直接对已收集的 spans 做两两比对（收 List<CodeSpan> 版，内部复用） */
+    private List<Integer> duplicateCodeSpans(List<CodeSpan> spans) {
         List<Integer> dup = new ArrayList<>();
         for (int i = 0; i < spans.size() - 1; i++) {
             CodeSpan left = spans.get(i);

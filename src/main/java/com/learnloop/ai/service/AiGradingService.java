@@ -13,7 +13,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -102,7 +105,7 @@ public class AiGradingService {
             int score = computeScore(verdicts);
 
             // 第二次调用：单独生成详解（flash 输出 ~2500 字，需 20-30 秒）
-            String detailed = explain(question);
+            String detailed = enforceMistakePairs(question, explain(question));
 
             GradingResult merged = new GradingResult(
                     score,
@@ -245,12 +248,18 @@ public class AiGradingService {
                             【概念对比】至少 2 组、每组 4 个维度，维度必须贴合题目领域
                               （并发题可用原子性/可见性/有序性；存储题用复杂度/IO/一致性；框架题用吞吐/扩展性/复杂度），
                               禁止套用与题目无关的维度。
-                            【易错点与坑】(3-4 个，紧凑)
-                              ❌错误代码 紧邻 ✅正确代码，每行注释。为什么踩(1句)。影响(1句)。
+                            【易错点与坑】(3-4 个，每个坑四行，紧凑)
+                              ❌错误代码：必须真的写错（缺参数/顺序颠倒/用错 API/漏判空/边界判断错）
+                              ✅正确代码：与上面错误代码存在实质差异
+                              为什么踩：(1句，点明该差异导致的后果)
+                              影响：(1句)
                             【面试追问方向】(3-4 个，每个 50 字答案)
                             【延伸阅读/实践建议】(2 个具体方向)
 
                             硬性要求：禁止省略号、"略"、灌水；术语首次附英文；只输出正文不要 JSON/markdown 标记。
+                            【易错点与坑】铁律：❌ 与 ✅ 必须是两段真正不同的代码，禁止两端完全相同、
+                            禁止仅靠注释或标签区分、禁止把正确代码复制一遍当错误代码；
+                            找不到真实错误写法就换一个坑，严禁凑数。
                             """)
                     .user(u -> u.text("""
                             【题目】{stem}
@@ -265,6 +274,185 @@ public class AiGradingService {
             return content == null ? null : content.trim();
         } catch (Exception e) {
             log.warn("AI explain failed: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 【易错点与坑】里的一个 ❌/✅ 代码块：所在行区间 + 原始代码 */
+    private record MarkedBlock(int startLine, int endLine, boolean wrong, String code) {
+    }
+
+    /**
+     * 详解生成后的确定性校验：❌错误代码 与 ✅正确代码 必须是两段真正不同的代码。
+     * 检测到雷同就先重写整个【易错点与坑】段落；仍雷同则删掉该错误代码块，
+     * 保证用户永远不会看到「错误代码 == 正确代码」这种无效对比。
+     */
+    private String enforceMistakePairs(Question question, String detailed) {
+        if (detailed == null || detailed.isBlank()) {
+            return detailed;
+        }
+        List<String> lines = Arrays.asList(detailed.split("\\R", -1));
+        List<MarkedBlock> blocks = parseMarkedBlocks(lines);
+        if (duplicateBlocks(blocks).isEmpty()) {
+            return detailed;
+        }
+        log.warn("详解输出存在雷同的 ❌/✅ 代码对，questionId={}", question.getId());
+
+        String repaired = repairMistakeSection(question, detailed);
+        if (repaired != null) {
+            List<String> repairedLines = Arrays.asList(repaired.split("\\R", -1));
+            List<MarkedBlock> repairedBlocks = parseMarkedBlocks(repairedLines);
+            if (duplicateBlocks(repairedBlocks).isEmpty()) {
+                return repaired;
+            }
+            lines = repairedLines;
+            blocks = repairedBlocks;
+        }
+        return dropDuplicateBlocks(lines, blocks);
+    }
+
+    /** 扫描 ❌/✅ 标记块；遇到章节标题或「为什么踩/影响」即结束当前块 */
+    private List<MarkedBlock> parseMarkedBlocks(List<String> lines) {
+        List<MarkedBlock> blocks = new ArrayList<>();
+        int i = 0;
+        while (i < lines.size()) {
+            String t = lines.get(i).trim();
+            boolean wrong = t.startsWith("❌");
+            boolean right = t.startsWith("✅");
+            if (!wrong && !right) {
+                i++;
+                continue;
+            }
+            StringBuilder sb = new StringBuilder(t.substring(1));
+            int j = i + 1;
+            while (j < lines.size()) {
+                String n = lines.get(j).trim();
+                if (n.startsWith("❌") || n.startsWith("✅") || n.startsWith("【")
+                        || n.startsWith("为什么") || n.startsWith("影响")) {
+                    break;
+                }
+                sb.append('\n').append(lines.get(j));
+                j++;
+            }
+            blocks.add(new MarkedBlock(i, j - 1, wrong, sb.toString()));
+            i = j;
+        }
+        return blocks;
+    }
+
+    /** 返回「❌ 紧跟 ✅ 且代码雷同」的错误块下标 */
+    private List<Integer> duplicateBlocks(List<MarkedBlock> blocks) {
+        List<Integer> dup = new ArrayList<>();
+        for (int i = 0; i < blocks.size() - 1; i++) {
+            MarkedBlock a = blocks.get(i);
+            MarkedBlock b = blocks.get(i + 1);
+            if (!a.wrong() || b.wrong()) {
+                continue;
+            }
+            String left = normalizeCode(a.code());
+            if (!left.isEmpty() && left.equals(normalizeCode(b.code()))) {
+                dup.add(i);
+            }
+        }
+        return dup;
+    }
+
+    /** 去掉雷同的 ❌ 代码块，保留 ✅ 正确写法 */
+    private String dropDuplicateBlocks(List<String> lines, List<MarkedBlock> blocks) {
+        Set<Integer> drop = new HashSet<>();
+        for (int idx : duplicateBlocks(blocks)) {
+            MarkedBlock b = blocks.get(idx);
+            for (int k = b.startLine(); k <= b.endLine(); k++) {
+                drop.add(k);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < lines.size(); k++) {
+            if (!drop.contains(k)) {
+                sb.append(lines.get(k)).append('\n');
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    /** 去掉注释、代码围栏、标记词后比较代码本体 */
+    private String normalizeCode(String code) {
+        if (code == null) {
+            return "";
+        }
+        String s = code.replace("```", " ")
+                .replace("错误代码", " ")
+                .replace("正确代码", " ")
+                .replace("❌", " ")
+                .replace("✅", " ");
+        s = s.replaceAll("<!--.*?-->", " ");
+        s = s.replaceAll("(?s)/\\*.*?\\*/", " ");
+        s = s.replaceAll("(?<!:)\\/\\/[^\\n]*", " ");
+        s = s.replaceAll("(?m)^\\s*#[^\\n]*", " ");
+        return s.replaceAll("\\s+", "");
+    }
+
+    private String extractMistakeSection(String detailed) {
+        int from = detailed.indexOf("【易错点与坑】");
+        if (from < 0) {
+            return "";
+        }
+        int to = detailed.indexOf("【面试追问方向】", from);
+        return to < 0 ? detailed.substring(from) : detailed.substring(from, to);
+    }
+
+    /** 用重写后的段落替换原【易错点与坑】，其余章节保持不变 */
+    private String spliceMistakeSection(String detailed, String fixed) {
+        int from = detailed.indexOf("【易错点与坑】");
+        if (from < 0) {
+            return detailed;
+        }
+        int to = detailed.indexOf("【面试追问方向】", from);
+        String section = fixed.endsWith("\n") ? fixed : fixed + "\n";
+        return to < 0
+                ? detailed.substring(0, from) + section
+                : detailed.substring(0, from) + section + detailed.substring(to);
+    }
+
+    /** 只重写【易错点与坑】一段，避免整篇重生成 */
+    private String repairMistakeSection(Question question, String detailed) {
+        String section = extractMistakeSection(detailed);
+        if (section.isBlank()) {
+            return null;
+        }
+        try {
+            String fixed = chatClientBuilder.build()
+                    .prompt()
+                    .options(OpenAiChatOptions.builder()
+                            .temperature(0.2)
+                            .maxTokens(3000)
+                            .build())
+                    .system("""
+                            你是资深 Java 面试官。用户会给你一段【易错点与坑】原文，
+                            其中部分 ❌错误代码 与 ✅正确代码 完全相同，属于无效内容。
+                            请整段重写该章节，3-4 个坑，每个坑固定四行，不要输出其他章节、不要开场白：
+                            【易错点与坑】
+                            ❌错误代码：真实写错的代码（缺参数/顺序颠倒/用错 API/漏判空/边界判断错）
+                            ✅正确代码：改对后的代码，与上面必须有实质差异
+                            为什么踩：(1句，点明该差异导致的后果)
+                            影响：(1句)
+
+                            铁律：两段代码必须真正不同；禁止两端相同、禁止只改注释或标签、
+                            禁止把正确代码复制一遍当错误代码。每行代码带关键中文注释，只输出正文。
+                            """)
+                    .user(u -> u.text("""
+                            【题目】{stem}
+                            【参考答案】{reference}
+                            【易错点与坑原文】{section}
+                            """)
+                            .param("stem", question.getStem())
+                            .param("reference", question.getReferenceAnswer())
+                            .param("section", section))
+                    .call()
+                    .content();
+            return fixed == null || fixed.isBlank() ? null : spliceMistakeSection(detailed, fixed.trim());
+        } catch (Exception e) {
+            log.warn("修复易错点章节失败: {}", e.getMessage());
             return null;
         }
     }

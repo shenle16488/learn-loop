@@ -421,6 +421,12 @@ textarea.answer-input:focus { outline:none; border-color:var(--brand); box-shado
 .md-body th, .md-body td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
 .md-body th { background:var(--surface-muted); font-weight:500; }
 .md-body tr:nth-child(even) td { background:var(--surface-muted); }
+.md-table-wrap { overflow-x:auto; margin:14px 0; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.md-table-wrap table { margin:0; width:100%; border:none; }
+.md-table-wrap th, .md-table-wrap td { border:none; border-bottom:1px solid var(--border); border-right:1px solid var(--border); min-width:76px; }
+.md-table-wrap th:last-child, .md-table-wrap td:last-child { border-right:none; }
+.md-table-wrap tr:last-child td { border-bottom:none; }
+.md-table-wrap th { background:var(--surface-muted); font-weight:600; white-space:nowrap; }
 .md-body hr { border:none; border-top:1px dashed var(--border); margin:24px 0; }
 .md-body a { color:var(--brand); text-decoration:none; border-bottom:1px dashed var(--brand); }
 .md-body a:hover { border-bottom-style:solid; }
@@ -2291,7 +2297,7 @@ function renderResult(res) {
   const detailBlock = g.detailedAnswer ? `
     <div class="rubric-section" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:14px">
       <div class="rubric-title">📖 标准详解</div>
-      <div class="detail-text" style="white-space:pre-wrap;line-height:1.9">${escapeHtml(g.detailedAnswer)}</div>
+      <div class="md-body">${renderMd(g.detailedAnswer)}</div>
     </div>` : '';
   const objective = currentQuestion && isObjectiveType(currentQuestion.type);
   $('#p-result').innerHTML = `
@@ -2903,7 +2909,7 @@ async function openRecord(id) {
     </div>
     ${g.detailedAnswer
       ? `<div class="detail-block"><div class="detail-label">标准详解（AI）</div>
-         <div class="detail-text" style="white-space:pre-wrap;line-height:1.9">${escapeHtml(g.detailedAnswer)}</div></div>`
+         <div class="md-body">${renderMd(g.detailedAnswer)}</div></div>`
       : `<div class="detail-block"><div class="detail-label">标准详解（AI）</div>
          <div class="detail-text" style="color:var(--text-muted)">该记录暂无详细解析，可点击下方按钮让 AI 生成（不会改变原评分）。</div>
          <button class="btn btn-secondary btn-sm" id="regenDetail" style="margin-top:10px" onclick="regenerateRecordExplanation(${r.id})">生成标准详解</button></div>`}
@@ -3255,6 +3261,16 @@ function escapeHtml(s) {
   const d = document.createElement('div');
   d.textContent = s;
   return d.innerHTML;
+}
+
+/** 详解类 Markdown 渲染：GFM 表格 + 消毒，表格外层加横向滚动容器 */
+function renderMd(text) {
+  if (!text) return '';
+  marked.setOptions({ gfm: true, breaks: false });
+  let html = DOMPurify.sanitize(marked.parse(String(text)));
+  html = html.replace(/<table>/g, '<div class="md-table-wrap"><table>')
+             .replace(/<\/table>/g, '</table></div>');
+  return html;
 }
 
 function aiHandleKey(e) {

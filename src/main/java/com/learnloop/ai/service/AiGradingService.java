@@ -278,13 +278,13 @@ public class AiGradingService {
         }
     }
 
-    /** 【易错点与坑】里的一个 ❌/✅ 代码块：所在行区间 + 原始代码 */
-    private record MarkedBlock(int startLine, int endLine, boolean wrong, String code) {
+    /** 详解里的一段代码：行区间、标记类型（1=错误 2=正确 0=未知）、归一化代码 */
+    private record CodeSpan(int startLine, int endLine, int kind, String normalized) {
     }
 
     /**
-     * 详解生成后的确定性校验：❌错误代码 与 ✅正确代码 必须是两段真正不同的代码。
-     * 检测到雷同就先重写整个【易错点与坑】段落；仍雷同则删掉该错误代码块，
+     * 详解生成后的确定性校验：同一组 ❌错误代码 / ✅正确代码 必须是两段真正不同的代码。
+     * 检测到雷同就先重写整个【易错点与坑】段落；仍雷同则删掉重复的那一段，
      * 保证用户永远不会看到「错误代码 == 正确代码」这种无效对比。
      */
     private String enforceMistakePairs(Question question, String detailed) {
@@ -292,77 +292,145 @@ public class AiGradingService {
             return detailed;
         }
         List<String> lines = Arrays.asList(detailed.split("\\R", -1));
-        List<MarkedBlock> blocks = parseMarkedBlocks(lines);
-        if (duplicateBlocks(blocks).isEmpty()) {
+        if (duplicateSpans(lines).isEmpty()) {
             return detailed;
         }
-        log.warn("详解输出存在雷同的 ❌/✅ 代码对，questionId={}", question.getId());
+        log.warn("详解输出存在雷同代码对，questionId={}", question.getId());
 
         String repaired = repairMistakeSection(question, detailed);
         if (repaired != null) {
             List<String> repairedLines = Arrays.asList(repaired.split("\\R", -1));
-            List<MarkedBlock> repairedBlocks = parseMarkedBlocks(repairedLines);
-            if (duplicateBlocks(repairedBlocks).isEmpty()) {
+            if (duplicateSpans(repairedLines).isEmpty()) {
                 return repaired;
             }
             lines = repairedLines;
-            blocks = repairedBlocks;
         }
-        return dropDuplicateBlocks(lines, blocks);
+        return dropDuplicateSpans(lines);
     }
 
-    /** 扫描 ❌/✅ 标记块；遇到章节标题或「为什么踩/影响」即结束当前块 */
-    private List<MarkedBlock> parseMarkedBlocks(List<String> lines) {
-        List<MarkedBlock> blocks = new ArrayList<>();
-        int i = 0;
-        while (i < lines.size()) {
-            String t = lines.get(i).trim();
-            boolean wrong = t.startsWith("❌");
-            boolean right = t.startsWith("✅");
-            if (!wrong && !right) {
-                i++;
-                continue;
-            }
-            StringBuilder sb = new StringBuilder(t.substring(1));
-            int j = i + 1;
-            while (j < lines.size()) {
-                String n = lines.get(j).trim();
-                if (n.startsWith("❌") || n.startsWith("✅") || n.startsWith("【")
-                        || n.startsWith("为什么") || n.startsWith("影响")) {
-                    break;
-                }
-                sb.append('\n').append(lines.get(j));
-                j++;
-            }
-            blocks.add(new MarkedBlock(i, j - 1, wrong, sb.toString()));
-            i = j;
-        }
-        return blocks;
-    }
-
-    /** 返回「❌ 紧跟 ✅ 且代码雷同」的错误块下标 */
-    private List<Integer> duplicateBlocks(List<MarkedBlock> blocks) {
+    /** 找出【易错点与坑】里「❌错误代码 紧跟 ✅正确代码、且代码本体相同」的块 */
+    private List<Integer> duplicateSpans(List<String> lines) {
+        List<CodeSpan> spans = mistakeCodeSpans(lines);
         List<Integer> dup = new ArrayList<>();
-        for (int i = 0; i < blocks.size() - 1; i++) {
-            MarkedBlock a = blocks.get(i);
-            MarkedBlock b = blocks.get(i + 1);
-            if (!a.wrong() || b.wrong()) {
+        for (int i = 0; i < spans.size() - 1; i++) {
+            CodeSpan left = spans.get(i);
+            CodeSpan right = spans.get(i + 1);
+            if (left.kind() != 1 || right.kind() != 2) {
                 continue;
             }
-            String left = normalizeCode(a.code());
-            if (!left.isEmpty() && left.equals(normalizeCode(b.code()))) {
+            if (!left.normalized().isEmpty() && left.normalized().equals(right.normalized())) {
                 dup.add(i);
             }
         }
         return dup;
     }
 
-    /** 去掉雷同的 ❌ 代码块，保留 ✅ 正确写法 */
-    private String dropDuplicateBlocks(List<String> lines, List<MarkedBlock> blocks) {
+    /**
+     * 收集【易错点与坑】段内的代码：优先按 ``` 围栏切；没有围栏时按 ❌/✅ 标记切。
+     * 不依赖具体标记写法，避免模型换一种排版就漏检。
+     */
+    private List<CodeSpan> mistakeCodeSpans(List<String> lines) {
+        int from = 0;
+        int to = lines.size();
+        boolean found = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String t = stripDecor(lines.get(i));
+            if (t.startsWith("【易错点与坑】")) {
+                from = i;
+                found = true;
+            } else if (found && t.startsWith("【")) {
+                to = i;
+                break;
+            }
+        }
+        List<CodeSpan> fenced = fencedSpans(lines, from, to);
+        return fenced.isEmpty() ? markedSpans(lines, from, to) : fenced;
+    }
+
+    private List<CodeSpan> fencedSpans(List<String> lines, int from, int to) {
+        List<CodeSpan> spans = new ArrayList<>();
+        int i = from;
+        int floor = from;
+        while (i < to) {
+            if (!lines.get(i).trim().startsWith("```")) {
+                i++;
+                continue;
+            }
+            int start = i;
+            StringBuilder sb = new StringBuilder();
+            int j = i + 1;
+            while (j < to && !lines.get(j).trim().startsWith("```")) {
+                sb.append(lines.get(j)).append('\n');
+                j++;
+            }
+            int end = Math.min(j, to - 1);
+            spans.add(new CodeSpan(start, end, kindBefore(lines, start, floor), normalizeCode(sb.toString())));
+            floor = end + 1;
+            i = end + 1;
+        }
+        return spans;
+    }
+
+    /** 无围栏时的兜底：从 ❌/✅ 行开始收集到下一个标记或「为什么踩/影响」 */
+    private List<CodeSpan> markedSpans(List<String> lines, int from, int to) {
+        List<CodeSpan> spans = new ArrayList<>();
+        int i = from;
+        while (i < to) {
+            String t = stripDecor(lines.get(i));
+            int kind = markKind(t);
+            if (kind == 0) {
+                i++;
+                continue;
+            }
+            int start = i;
+            StringBuilder sb = new StringBuilder(t.substring(1));
+            int j = i + 1;
+            while (j < to) {
+                String n = stripDecor(lines.get(j));
+                if (markKind(n) != 0 || n.startsWith("【")
+                        || n.startsWith("为什么") || n.startsWith("影响")) {
+                    break;
+                }
+                sb.append('\n').append(lines.get(j));
+                j++;
+            }
+            spans.add(new CodeSpan(start, j - 1, kind, normalizeCode(sb.toString())));
+            i = j;
+        }
+        return spans;
+    }
+
+    /** 向上回看最近的 ❌/✅ 标记行，判断这段代码属于错误写法还是正确写法 */
+    private int kindBefore(List<String> lines, int startLine, int floor) {
+        for (int i = startLine - 1; i >= floor; i--) {
+            int kind = markKind(stripDecor(lines.get(i)));
+            if (kind != 0) {
+                return kind;
+            }
+        }
+        return 0;
+    }
+
+    /** 1=错误写法 2=正确写法 0=非标记行 */
+    private int markKind(String decoratedLine) {
+        if (decoratedLine.startsWith("❌") || decoratedLine.startsWith("✗")
+                || decoratedLine.startsWith("×") || decoratedLine.startsWith("❎")) {
+            return 1;
+        }
+        if (decoratedLine.startsWith("✅") || decoratedLine.startsWith("✓")
+                || decoratedLine.startsWith("√")) {
+            return 2;
+        }
+        return 0;
+    }
+
+    /** 去掉重复的那一段代码，保留后一段（正确写法） */
+    private String dropDuplicateSpans(List<String> lines) {
+        List<CodeSpan> spans = mistakeCodeSpans(lines);
         Set<Integer> drop = new HashSet<>();
-        for (int idx : duplicateBlocks(blocks)) {
-            MarkedBlock b = blocks.get(idx);
-            for (int k = b.startLine(); k <= b.endLine(); k++) {
+        for (int idx : duplicateSpans(lines)) {
+            CodeSpan s = spans.get(idx);
+            for (int k = s.startLine(); k <= s.endLine(); k++) {
                 drop.add(k);
             }
         }
@@ -375,20 +443,37 @@ public class AiGradingService {
         return sb.toString().trim();
     }
 
-    /** 去掉注释、代码围栏、标记词后比较代码本体 */
+    /** 去掉 markdown 装饰前缀（*、-、>、#、加粗符号等），便于识别标记行 */
+    private String stripDecor(String line) {
+        return line.replaceAll("^[\\s*_>#\\-·•\u00A0]+", "");
+    }
+
+    /**
+     * 归一化为「代码本体」用于判重：
+     * 去围栏/语言标识、去各类注释、去标记与标签词、统一全角标点、压缩空白。
+     * 只改注释或只换标签的两段代码归一化后必然相等。
+     */
     private String normalizeCode(String code) {
         if (code == null) {
             return "";
         }
-        String s = code.replace("```", " ")
-                .replace("错误代码", " ")
-                .replace("正确代码", " ")
-                .replace("❌", " ")
-                .replace("✅", " ");
+        String s = code.replaceAll("```[a-zA-Z0-9+#.\\-]*", " ");
+        s = s.replace("❌", " ").replace("✅", " ")
+                .replace("✗", " ").replace("×", " ").replace("❎", " ")
+                .replace("✓", " ").replace("√", " ")
+                .replace("错误代码", " ").replace("正确代码", " ")
+                .replace("错误示例", " ").replace("正确示例", " ")
+                .replace("错误写法", " ").replace("正确写法", " ")
+                .replace("错误", " ").replace("正确", " ");
         s = s.replaceAll("<!--.*?-->", " ");
         s = s.replaceAll("(?s)/\\*.*?\\*/", " ");
+        s = s.replaceAll("(?m)^\\s*--[^\\n]*", " ");
         s = s.replaceAll("(?<!:)\\/\\/[^\\n]*", " ");
         s = s.replaceAll("(?m)^\\s*#[^\\n]*", " ");
+        s = s.replace('；', ';').replace('（', '(').replace('）', ')')
+                .replace('，', ',').replace('：', ':')
+                .replace('“', '"').replace('”', '"')
+                .replace('‘', '\'').replace('’', '\'');
         return s.replaceAll("\\s+", "");
     }
 

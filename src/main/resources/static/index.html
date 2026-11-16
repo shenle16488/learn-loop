@@ -2287,7 +2287,7 @@ function renderResult(res) {
         </div>
       </div>
       ${strengthList?`<div class="rubric-section"><div class="rubric-title">✓ 命中要点</div>${strengthList}</div>`:''}
-      ${missList?`<div class="rubric-section"><div class="rubric-title">○ 遗漏要点</div>${missList}</div>`:''}
+      ${missList?`<div class="rubric-section"><div class="rubric-title">○ 待补强要点（部分命中 / 未覆盖）</div>${missList}</div>`:''}
       ${wrongList?`<div class="rubric-section"><div class="rubric-title">✗ 错误之处</div>${wrongList}</div>`:''}
       ${detailBlock}
     </div>`;
@@ -2881,7 +2881,7 @@ async function openRecord(id) {
         <div><div class="result-comment">${escapeHtml(g.comment || '—')}</div></div>
       </div>
       ${list(g.strengths, 'hit') ? `<div class="rubric-section"><div class="rubric-title">✓ 命中要点</div>${list(g.strengths, 'hit')}</div>` : ''}
-      ${list(g.missedPoints, 'miss') ? `<div class="rubric-section"><div class="rubric-title">○ 遗漏要点</div>${list(g.missedPoints, 'miss')}</div>` : ''}
+      ${list(g.missedPoints, 'miss') ? `<div class="rubric-section"><div class="rubric-title">○ 待补强要点（部分命中 / 未覆盖）</div>${list(g.missedPoints, 'miss')}</div>` : ''}
       ${list(g.wrongPoints, 'wrong') ? `<div class="rubric-section"><div class="rubric-title">✗ 错误之处</div>${list(g.wrongPoints, 'wrong')}</div>` : ''}
     </div>
     ${g.detailedAnswer

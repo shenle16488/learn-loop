@@ -421,12 +421,18 @@ textarea.answer-input:focus { outline:none; border-color:var(--brand); box-shado
 .md-body th, .md-body td { border:1px solid var(--border); padding:10px 12px; text-align:left; }
 .md-body th { background:var(--surface-muted); font-weight:500; }
 .md-body tr:nth-child(even) td { background:var(--surface-muted); }
-.md-table-wrap { overflow-x:auto; margin:14px 0; border:1px solid var(--border); border-radius:var(--radius-sm); }
-.md-table-wrap table { margin:0; width:100%; border:none; }
-.md-table-wrap th, .md-table-wrap td { border:none; border-bottom:1px solid var(--border); border-right:1px solid var(--border); min-width:76px; }
-.md-table-wrap th:last-child, .md-table-wrap td:last-child { border-right:none; }
-.md-table-wrap tr:last-child td { border-bottom:none; }
-.md-table-wrap th { background:var(--surface-muted); font-weight:600; white-space:nowrap; }
+.md-table-wrap { margin:16px 0; border:1px solid var(--border); border-radius:12px;
+  overflow-x:auto; background:var(--surface); box-shadow:var(--shadow); }
+.md-table-wrap table { margin:0; width:100%; border:none; border-collapse:collapse; font-size:13px; }
+.md-table-wrap thead th { background:var(--surface-muted); color:var(--text-muted);
+  font-weight:600; font-size:12px; letter-spacing:.03em; padding:11px 14px;
+  border:none; border-bottom:2px solid var(--brand-soft); text-align:left; white-space:nowrap; }
+.md-table-wrap tbody td { padding:10px 14px; border:none; border-bottom:1px solid var(--border);
+  line-height:1.7; vertical-align:top; min-width:72px; }
+.md-table-wrap tbody tr:last-child td { border-bottom:none; }
+.md-table-wrap tbody tr:nth-child(even) td { background:transparent; }
+.md-table-wrap tbody tr:hover td { background:var(--brand-soft); }
+.md-table-wrap tbody td:first-child { font-weight:600; white-space:nowrap; }
 .md-body hr { border:none; border-top:1px dashed var(--border); margin:24px 0; }
 .md-body a { color:var(--brand); text-decoration:none; border-bottom:1px dashed var(--brand); }
 .md-body a:hover { border-bottom-style:solid; }
@@ -581,12 +587,12 @@ textarea.answer-input:focus { outline:none; border-color:var(--brand); box-shado
 }
 
 /* 回到顶部 */
-.back-top { position:fixed; right:32px; bottom:32px; z-index:50;
+.back-top { position:fixed; right:32px; bottom:32px; z-index:60;
   width:44px; height:44px; border-radius:50%; border:1px solid var(--border);
   background:var(--surface); color:var(--text-muted); box-shadow:var(--shadow-lg);
-  display:grid; place-items:center; opacity:0; transform:translateY(12px) scale(.92);
-  pointer-events:none; transition:opacity .2s, transform .2s, color .15s, background .15s; }
-.back-top.show { opacity:1; transform:translateY(0) scale(1); pointer-events:auto; }
+  display:none; place-items:center; cursor:pointer;
+  transition:color .15s, background .15s, border-color .15s; }
+.back-top.show { display:grid; }
 .back-top:hover { color:var(--brand); background:var(--brand-soft); border-color:var(--brand); }
 @media (max-width:900px) {
   .back-top { right:16px; bottom:16px; width:40px; height:40px; }
@@ -2915,7 +2921,7 @@ async function openRecord(id) {
          <button class="btn btn-secondary btn-sm" id="regenDetail" style="margin-top:10px" onclick="regenerateRecordExplanation(${r.id})">生成标准详解</button></div>`}
     <details class="detail-block">
       <summary style="cursor:pointer;font-size:13px;color:var(--text-muted)">查看参考答案与评分要点</summary>
-      <div class="detail-text" style="margin-top:10px">${escapeHtml(r.referenceAnswer || '暂无参考答案')}</div>
+      <div class="md-body" style="margin-top:10px">${renderMd(r.referenceAnswer || '暂无参考答案')}</div>
       <ul style="margin-top:10px;padding-left:20px;font-size:13px;line-height:1.8">
         ${rubric.map(x => `<li>${escapeHtml(String(x))}</li>`).join('')}
       </ul>
@@ -3283,17 +3289,18 @@ function aiAutoResize(el) { el.style.height='auto'; el.style.height = Math.min(e
 
 // === 回到顶部 ===
 const backTopBtn = $('#backTop');
-let backTopTick = false;
 function syncBackTop() {
-  const y = window.scrollY || document.documentElement.scrollTop;
+  const y = Math.max(window.scrollY || 0, document.documentElement.scrollTop || 0, document.body.scrollTop || 0);
   backTopBtn.classList.toggle('show', y > 320);
-  backTopTick = false;
 }
-window.addEventListener('scroll', () => {
-  if (!backTopTick) { backTopTick = true; requestAnimationFrame(syncBackTop); }
-}, { passive: true });
+document.addEventListener('scroll', syncBackTop, { passive: true, capture: true });
+window.addEventListener('scroll', syncBackTop, { passive: true });
+window.addEventListener('resize', syncBackTop);
+// 兜底轮询：部分环境（后台标签页/嵌套滚动容器）不派发 scroll 事件
+setInterval(syncBackTop, 400);
 backTopBtn.addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  document.documentElement.scrollTop = 0;
 });
 syncBackTop();
 

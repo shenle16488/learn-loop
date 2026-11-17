@@ -49,7 +49,7 @@ spring:
       chat:
         completions-path: /chat/completions
         options:
-          model: glm-4-flash-250414
+          model: glm-4-plus
           temperature: 0.3
       embedding:
         embeddings-path: /embeddings

@@ -31,6 +31,9 @@ public class Note {
 
     private String tags;
 
+    /** 所属文件夹，null 表示未分类 */
+    private Long folderId;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

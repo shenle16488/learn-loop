@@ -20,6 +20,10 @@ public interface AnswerRecordRepository extends JpaRepository<AnswerRecord, Long
 
     long countByQuestionId(Long questionId);
 
+    /** 某题最近一次作答，用于打开题目时直接复用已保存的批改结果 */
+    java.util.Optional<AnswerRecord> findFirstByUserIdAndQuestionIdOrderByAnsweredAtDesc(
+            Long userId, Long questionId);
+
     @Query("select avg(a.score) from AnswerRecord a where a.userId = :userId")
     Double avgScore(@Param("userId") Long userId);
 

@@ -110,6 +110,14 @@ public class PracticeHistoryService {
                 r.getAnsweredAt());
     }
 
+    /** 某题最近一次作答详情；从未作答返回 null，供前端直接展示已保存的批改结果 */
+    @Transactional(readOnly = true)
+    public AnswerRecordDetail lastRecordOfQuestion(Long userId, Long questionId) {
+        return recordRepository.findFirstByUserIdAndQuestionIdOrderByAnsweredAtDesc(userId, questionId)
+                .map(r -> detail(userId, r.getId()))
+                .orElse(null);
+    }
+
     @Transactional(readOnly = true)
     public PracticeStats stats(Long userId) {
         long total = recordRepository.countByUserId(userId);

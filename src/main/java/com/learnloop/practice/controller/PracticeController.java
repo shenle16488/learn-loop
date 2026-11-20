@@ -67,6 +67,13 @@ public class PracticeController {
         return Result.ok(practiceService.explainQuestion(id));
     }
 
+    /** 某题最近一次作答记录（含已保存的批改结果），用于避免重复调用 AI 批改 */
+    @GetMapping("/questions/{id}/last-record")
+    public Result<AnswerRecordDetail> lastRecord(@PathVariable Long id,
+                                                 @RequestParam(defaultValue = "1") Long userId) {
+        return Result.ok(historyService.lastRecordOfQuestion(userId, id));
+    }
+
     /** 学习统计：累计答题、均分、正确率、连续天数、近 14 天趋势 */
     @GetMapping("/stats")
     public Result<PracticeStats> stats(@RequestParam(defaultValue = "1") Long userId) {

@@ -3421,43 +3421,126 @@ function extractFlowToMermaid(md) {
   return md;
 }
 
-/** 箭头链文本 → Mermaid flowchart TD */
+/**
+ * 箭头链文本 → Mermaid flowchart TD，带分支判断
+ *
+ * AI 生成的判断格式是：
+ *   [条件?是→结果A/否→结果B]
+ * 即方括号里 "条件?是→是结果/否→否结果"，内部还含 → 和 /。
+ * 旧实现整条按 → split，把括号内部的 → 也当成分割符，导致判断节点被拆碎。
+ * 重写：先按「最外层」→ 分割（跳过 [...] 内部），再单独解析每段。
+ */
 function arrowChainToMermaid(raw) {
   let chain = raw.replace(/[`*]/g, '').trim();
-  // 标准化箭头
   chain = chain.replace(/\s*→\s*/g, '→').replace(/\s*->\s*/g, '→');
-  const arrows = chain.match(/→/g);
-  if (!arrows || arrows.length < 2) return null;
-  const parts = chain.split('→').map(s => s.trim()).filter(Boolean);
+
+  // 1. 按最外层 → 分割（跳过 [...] 内的箭头）
+  const parts = splitByOuterArrow(chain).map(s => s.trim()).filter(Boolean);
   if (parts.length < 3 || parts.length > 15) return null;
 
+  // 2. 第一段必须是起始，最后一段是结束，中间可以有判断/普通节点
   let mmd = ['flowchart TD'];
-  let prevId = null;
-  parts.forEach((seg, i) => {
-    const nid = 'n' + i;
-    // 判断节点：方括号包裹 + 包含 ?？/是/否 关键词
-    let isDecision = false;
-    let text = seg;
-    if ((seg.startsWith('[') && seg.endsWith(']')) ||
-        (seg.startsWith('【') && seg.endsWith('】'))) {
-      text = seg.slice(1, -1);
-      if (/[?？是否]/.test(text)) isDecision = true;
-    }
-    // 截断 + 安全化
-    text = text.replace(/"/g, "'").replace(/\*\*/g, '').trim();
-    if (text.length > 35) text = text.slice(0, 33) + '…';
-    // 简化判断节点文本
-    if (isDecision) {
-      // 去掉 "？是→...否→..." 这类分支后缀，只保留条件部分
-      text = text.split(/[?？]/)[0].trim();
-      if (text.length > 25) text = text.slice(0, 23) + '…';
-    }
+  let nextIdx = 0;
 
-    mmd.push(`  ${nid}${isDecision ? '{' : '["'}${text}${isDecision ? '}' : '"]'}`);
-    if (prevId !== null) mmd.push(`  ${prevId} --> ${nid}`);
-    prevId = nid;
+  // 判断结构：主链节点 id → 菱形条件文本 → {yesId, yesText, noId, noText}
+  const parsedSegs = parts.map((seg, i) => parseSeg(seg, i));
+
+  // 3. 先输出所有节点定义
+  parsedSegs.forEach(p => {
+    if (p.kind === 'decision') {
+      mmd.push(`  ${p.mainId}{${p.cond}}`);
+      mmd.push(`  ${p.yesId}["${p.yesText}"]`);
+      mmd.push(`  ${p.noId}["${p.noText}"]`);
+    } else {
+      mmd.push(`  ${p.mainId}["${p.text}"]`);
+    }
   });
+
+  // 4. 再输出所有连接：prev → cur 的主链 + 判断节点的 yes/no 分支 + 汇合
+  for (let i = 0; i < parsedSegs.length; i++) {
+    const cur = parsedSegs[i];
+    // 连接前一个主链节点到当前主链节点（如果当前是判断节点，那 prev→cur.mainId 进菱形）
+    if (i > 0) {
+      const prev = parsedSegs[i - 1];
+      mmd.push(`  ${prev.mainId} --> ${cur.mainId}`);
+    }
+    // 如果当前是判断节点，拉出 yes/no 两条分支，然后都汇合到下一个主链节点（或结束）
+    if (cur.kind === 'decision') {
+      mmd.push(`  ${cur.mainId} -- 是 --> ${cur.yesId}`);
+      mmd.push(`  ${cur.mainId} -- 否 --> ${cur.noId}`);
+      // 汇合：两条分支都指向下一个 main
+      if (i + 1 < parsedSegs.length) {
+        mmd.push(`  ${cur.yesId} --> ${parsedSegs[i + 1].mainId}`);
+        mmd.push(`  ${cur.noId} --> ${parsedSegs[i + 1].mainId}`);
+      } else {
+        // 已经是最后一段，yes/no 各直接收尾
+        // 不用额外连接，图里会显示两条分支并行结束
+      }
+    }
+  }
+
   return mmd.join('\n');
+}
+
+/** 按最外层 → 分割，跳过 [...] / 【】 内部的箭头 */
+function splitByOuterArrow(s) {
+  const out = [];
+  let depth = 0, buf = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '[' || c === '【') depth++;
+    else if (c === ']' || c === '】') depth = Math.max(0, depth - 1);
+    if (c === '→' && depth === 0) {
+      out.push(buf); buf = '';
+    } else {
+      buf += c;
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+/** 解析单个 segment：普通节点 or [条件?是→结果A/否→结果B] 判断节点 */
+function parseSeg(seg, idx) {
+  const mainId = 'n' + idx;
+  // 先看看是不是完整的 [条件?是→A/否→B] 结构
+  const m = seg.match(/^\[(.+?)\?(.+?)→(.+)\/否→(.+)\]$/);
+  if (m) {
+    let cond = sanitizeText(m[1]);
+    let yesText = sanitizeText(m[3]);
+    let noText = sanitizeText(m[4]);
+    if (cond.length > 25) cond = cond.slice(0, 23) + '…';
+    if (yesText.length > 22) yesText = yesText.slice(0, 20) + '…';
+    if (noText.length > 22) noText = noText.slice(0, 20) + '…';
+    return {
+      kind: 'decision',
+      mainId, cond, yesId: mainId + '_yes', yesText, noId: mainId + '_no', noText
+    };
+  }
+  // 次匹配：方括号里是 [条件?是→A/否→B] 但末尾无 ]（容错）
+  const m2 = seg.match(/^\[(.+?)\?(.+?)→(.+)\/否→(.+)\]?$/);
+  if (m2 && m2[4]) {
+    let cond = sanitizeText(m2[1]);
+    let yesText = sanitizeText(m2[3]);
+    let noText = sanitizeText(m2[4]);
+    if (cond.length > 25) cond = cond.slice(0, 23) + '…';
+    if (yesText.length > 22) yesText = yesText.slice(0, 20) + '…';
+    if (noText.length > 22) noText = noText.slice(0, 20) + '…';
+    return { kind: 'decision', mainId, cond, yesId: mainId + '_yes', yesText, noId: mainId + '_no', noText };
+  }
+  // 普通节点：去掉外围的 [] 或 【】 包裹（如果有）
+  let text = seg;
+  if ((text.startsWith('[') && text.endsWith(']')) ||
+      (text.startsWith('【') && text.endsWith('】'))) {
+    text = text.slice(1, -1);
+  }
+  text = sanitizeText(text);
+  if (text.length > 38) text = text.slice(0, 36) + '…';
+  return { kind: 'normal', mainId, text };
+}
+
+function sanitizeText(s) {
+  return (s || '').replace(/"/g, "'").replace(/\*\*/g, '').replace(/`/g, '').trim();
 }
 
 /** 有序列表正文 → Mermaid flowchart TD */

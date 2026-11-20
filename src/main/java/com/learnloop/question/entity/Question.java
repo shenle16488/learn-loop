@@ -1,5 +1,6 @@
 package com.learnloop.question.entity;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -28,4 +29,8 @@ public class Question {
     private String source;
     private String status;
     private String aiMeta;
+
+    /** AI 生成的详细解析（按题目缓存，客观题也复用） */
+    @Column(columnDefinition = "MEDIUMTEXT")
+    private String explainDetail;
 }

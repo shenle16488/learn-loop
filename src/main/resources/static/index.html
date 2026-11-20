@@ -2393,11 +2393,15 @@ function renderResult(res) {
   const strengthList = (g.strengths||[]).map(s=>`<div class="rubric-item hit"><div class="rubric-dot hit"></div>${escapeHtml(s)}</div>`).join('');
   const missList = (g.missedPoints||[]).map(s=>`<div class="rubric-item miss"><div class="rubric-dot"></div>${escapeHtml(s)}</div>`).join('');
   const wrongList = (g.wrongPoints||[]).map(s=>`<div class="rubric-item wrong"><div class="rubric-dot wrong"></div>${escapeHtml(s)}</div>`).join('');
-  const detailBlock = g.detailedAnswer ? `
+  // 客观题默认只有本地拼接的简版解析（"正确答案：X / 选项解析"），异步补全 AI 详细解析
+  const staticDetail = !g.detailedAnswer || /^\s*正确答案：/.test(g.detailedAnswer);
+  const qid = currentQuestion ? currentQuestion.id : null;
+  const detailBlock = `
     <div class="rubric-section" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:14px">
       <div class="rubric-title">📖 标准详解</div>
-      <div class="md-body">${renderMd(g.detailedAnswer)}</div>
-    </div>` : '';
+      <div class="md-body" data-detail-body="${qid == null ? '' : qid}">${g.detailedAnswer ? renderMd(g.detailedAnswer) : ''}</div>
+      ${staticDetail ? `<div class="ai-grading" data-detail-hint><span class="ai-dot"></span> AI 正在生成详细解析…</div>` : ''}
+    </div>`;
   const objective = currentQuestion && isObjectiveType(currentQuestion.type);
   $('#p-result').innerHTML = `
     <div class="result-panel">
@@ -2414,6 +2418,20 @@ function renderResult(res) {
       ${detailBlock}
     </div>`;
   renderMermaidAfter($('#p-result'));
+  if (staticDetail && qid != null) {
+    const body = document.querySelector(`#p-result [data-detail-body="${qid}"]`);
+    const hint = document.querySelector('#p-result [data-detail-hint]');
+    api(`/practice/questions/${qid}/explain`)
+      .then(txt => {
+        if (!body || !body.isConnected || !txt) return;
+        body.innerHTML = renderMd(txt);
+        if (hint && hint.isConnected) hint.remove();
+        renderMermaidAfter(body);
+      })
+      .catch(e => {
+        if (hint && hint.isConnected) hint.textContent = '详细解析生成失败：' + e.message + '（可稍后重试）';
+      });
+  }
   $('#p-submit').textContent = nextActionLabel();
   $('#p-submit').disabled = false;
   $('#p-submit').onclick = goNext;
@@ -3007,11 +3025,12 @@ async function openRecord(id) {
       ${list(g.missedPoints, 'miss') ? `<div class="rubric-section"><div class="rubric-title">○ 待补强要点（部分命中 / 未覆盖）</div>${list(g.missedPoints, 'miss')}</div>` : ''}
       ${list(g.wrongPoints, 'wrong') ? `<div class="rubric-section"><div class="rubric-title">✗ 错误之处</div>${list(g.wrongPoints, 'wrong')}</div>` : ''}
     </div>
-    ${g.detailedAnswer
+    ${(g.detailedAnswer && !/^\s*正确答案：/.test(g.detailedAnswer))
       ? `<div class="detail-block"><div class="detail-label">标准详解（AI）</div>
          <div class="md-body">${renderMd(g.detailedAnswer)}</div></div>`
       : `<div class="detail-block"><div class="detail-label">标准详解（AI）</div>
-         <div class="detail-text" style="color:var(--text-muted)">该记录暂无详细解析，可点击下方按钮让 AI 生成（不会改变原评分）。</div>
+         ${g.detailedAnswer ? `<div class="md-body" style="color:var(--text-muted)">${renderMd(g.detailedAnswer)}</div>` : ''}
+         <div class="detail-text" style="color:var(--text-muted)">当前只有简版解析，可点击下方按钮让 AI 生成完整详解（不会改变原评分）。</div>
          <button class="btn btn-secondary btn-sm" id="regenDetail" style="margin-top:10px" onclick="regenerateRecordExplanation(${r.id})">生成标准详解</button></div>`}
     <details class="detail-block">
       <summary style="cursor:pointer;font-size:13px;color:var(--text-muted)">查看参考答案与评分要点</summary>

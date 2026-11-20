@@ -69,18 +69,13 @@ public class PracticeService {
     }
 
     /** 为历史作答记录补充/重新生成详细标准答案，原评分保持不变 */
-    @Transactional
     public String regenerateExplanation(Long userId, Long recordId) {
         AnswerRecord record = answerRecordRepository.findById(recordId)
                 .filter(x -> x.getUserId().equals(userId))
                 .orElseThrow(() -> new BusinessException(404, "答题记录不存在: " + recordId));
-        Question question = questionRepository.findById(record.getQuestionId())
-                .orElseThrow(() -> new BusinessException(404, "题目不存在: " + record.getQuestionId()));
 
-        String detail = aiGradingService.explain(question);
-        if (detail == null || detail.isBlank()) {
-            throw new BusinessException(500, "解析生成失败，请稍后重试");
-        }
+        // 走题目级缓存：同一道题只生成一次详细解析
+        String detail = explainQuestion(record.getQuestionId());
         try {
             ObjectNode node = record.getAiFeedback() == null || record.getAiFeedback().isBlank()
                     ? objectMapper.createObjectNode()
@@ -91,6 +86,26 @@ public class PracticeService {
             throw new BusinessException(500, "解析保存失败");
         }
         answerRecordRepository.save(record);
+        return detail;
+    }
+
+    /**
+     * 题目级详细解析：命中 question.explain_detail 缓存直接返回，否则调用 AI 生成并缓存。
+     * 客观题提交时若已有缓存会直接复用，避免每次作答都展示简版解析。
+     */
+    public String explainQuestion(Long questionId) {
+        Question question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new BusinessException(404, "题目不存在: " + questionId));
+        String cached = question.getExplainDetail();
+        if (cached != null && !cached.isBlank()) {
+            return cached;
+        }
+        String detail = aiGradingService.explain(question);
+        if (detail == null || detail.isBlank()) {
+            throw new BusinessException(500, "解析生成失败，请稍后重试");
+        }
+        question.setExplainDetail(detail);
+        questionRepository.save(question);
         return detail;
     }
 
@@ -113,13 +128,16 @@ public class PracticeService {
             missed.add("正确答案：" + correct);
             wrong.add("你的答案：" + (given.isEmpty() ? "未作答" : given));
         }
+        // 已生成过详细解析的题目直接复用，避免客观题只给简版选项对错
+        String cached = question.getExplainDetail();
+        String detail = (cached != null && !cached.isBlank()) ? cached : objectiveDetail(question, correct);
         return new GradingResult(
                 right ? 100 : 0,
                 strengths,
                 missed,
                 wrong,
                 right ? "回答正确。" : "回答错误，正确答案是 " + correct + "。",
-                objectiveDetail(question, correct));
+                detail);
     }
 
     /** 客观题标准解析：列出正确选项内容与评分要点，便于复盘 */

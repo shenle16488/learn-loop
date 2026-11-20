@@ -61,6 +61,12 @@ public class PracticeController {
         return Result.ok(practiceService.regenerateExplanation(userId, id));
     }
 
+    /** 按题目获取详细解析：命中缓存直接返回，否则 AI 生成后缓存 */
+    @GetMapping("/questions/{id}/explain")
+    public Result<String> questionExplain(@PathVariable Long id) {
+        return Result.ok(practiceService.explainQuestion(id));
+    }
+
     /** 学习统计：累计答题、均分、正确率、连续天数、近 14 天趋势 */
     @GetMapping("/stats")
     public Result<PracticeStats> stats(@RequestParam(defaultValue = "1") Long userId) {

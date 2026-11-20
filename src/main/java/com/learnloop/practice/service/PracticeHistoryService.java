@@ -83,6 +83,16 @@ public class PracticeHistoryService {
         KnowledgePoint p = q == null ? null
                 : pointRepository.findById(q.getKnowledgePointId()).orElse(null);
 
+        GradingResult grading = parseGrading(r.getAiFeedback());
+        // 历史记录若只存了简版解析（"正确答案：..."），而题目已有 AI 详解缓存，直接用缓存展示
+        String cached = q == null ? null : q.getExplainDetail();
+        if (cached != null && !cached.isBlank() && grading != null
+                && (grading.detailedAnswer() == null || grading.detailedAnswer().isBlank()
+                    || grading.detailedAnswer().trim().startsWith("正确答案："))) {
+            grading = new GradingResult(grading.score(), grading.strengths(), grading.missedPoints(),
+                    grading.wrongPoints(), grading.comment(), cached);
+        }
+
         return new AnswerRecordDetail(
                 r.getId(),
                 r.getQuestionId(),
@@ -96,7 +106,7 @@ public class PracticeHistoryService {
                 r.getUserAnswer(),
                 q == null ? null : q.getReferenceAnswer(),
                 q == null ? null : q.getScoringRubric(),
-                parseGrading(r.getAiFeedback()),
+                grading,
                 r.getAnsweredAt());
     }
 

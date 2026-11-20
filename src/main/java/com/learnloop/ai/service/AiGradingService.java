@@ -242,6 +242,9 @@ public class AiGradingService {
                               - 解决什么问题（列具体痛点）
                               - 分步骤工作原理（每步 ≤30 字）
                               - 关键参数（Markdown 表格，列固定为：参数名 | 中文含义与作用（20-40 字，说清"控制什么、默认值、调大调小会怎样"） | 类型 | 默认值/典型值 | 设错后果）
+                            【选项逐个剖析】(仅当【选项】不为"无"时输出，非选择题整节跳过)
+                              按 A/B/C/D 顺序每项一行：字母 选项原文 → 判定（正确/错误）→ 原因（≤60 字，说清机制、适用边界或与相近概念的差别）
+                              错误选项必须指出它错在哪个具体概念、数值或适用场景，禁止只写"与题意不符""不全面"这类空话
                             【完整代码/配置示例】(≥25 行真代码，每行有关键中文注释)
                               Java 代码带 main 或测试演示。
                               代码铁律：只能用真实存在的类与 API（import 的类必须存在），示例必须能编译；
@@ -282,10 +285,12 @@ public class AiGradingService {
                             """)
                     .user(u -> u.text("""
                             【题目】{stem}
+                            【选项】{options}
                             【参考答案】{reference}
                             【评分要点】{rubric}
                             """)
                             .param("stem", question.getStem())
+                            .param("options", formatOptions(question.getOptions()))
                             .param("reference", question.getReferenceAnswer())
                             .param("rubric", question.getScoringRubric()))
                     .call()
@@ -294,6 +299,27 @@ public class AiGradingService {
         } catch (Exception e) {
             log.warn("AI explain failed: {}", e.getMessage());
             return null;
+        }
+    }
+
+    /** 把选项 JSON（[{key,text}]）格式化为逐行文本；非选择题返回"无" */
+    private String formatOptions(String optionsJson) {
+        if (optionsJson == null || optionsJson.isBlank()) {
+            return "无";
+        }
+        try {
+            var arr = objectMapper.readTree(optionsJson);
+            List<String> lines = new ArrayList<>();
+            arr.forEach(o -> {
+                String key = o.path("key").asText();
+                String text = o.path("text").asText();
+                if (!key.isBlank() || !text.isBlank()) {
+                    lines.add(key + ". " + text);
+                }
+            });
+            return lines.isEmpty() ? "无" : String.join("\n", lines);
+        } catch (Exception e) {
+            return "无";
         }
     }
 

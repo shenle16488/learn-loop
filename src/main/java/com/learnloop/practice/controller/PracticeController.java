@@ -2,6 +2,11 @@ package com.learnloop.practice.controller;
 
 import com.learnloop.common.api.PageResult;
 import com.learnloop.common.api.Result;
+import com.learnloop.common.exception.BusinessException;
+import com.learnloop.practice.dto.SelfAnswerRequest;
+import com.learnloop.practice.entity.SelfAnswer;
+import com.learnloop.practice.repository.SelfAnswerRepository;
+import com.learnloop.question.repository.QuestionRepository;
 import com.learnloop.practice.dto.AnswerRecordDetail;
 import com.learnloop.practice.dto.AnswerRecordView;
 import com.learnloop.practice.dto.DailyGoalRequest;
@@ -32,6 +37,43 @@ public class PracticeController {
     private final PracticeService practiceService;
     private final PracticeHistoryService historyService;
     private final DailyGoalService dailyGoalService;
+    private final SelfAnswerRepository selfAnswerRepository;
+    private final QuestionRepository questionRepository;
+
+    /** 读取用户手动保存的答案（未 AI 批改，不参与任何统计） */
+    @GetMapping("/questions/{id}/self-answer")
+    public Result<SelfAnswer> selfAnswer(@PathVariable Long id,
+                                         @RequestParam(defaultValue = "1") Long userId) {
+        return Result.ok(selfAnswerRepository.findByUserIdAndQuestionId(userId, id).orElse(null));
+    }
+
+    /** 保存/覆盖用户自己的答案，不调用 AI、不写 answer_record */
+    @PutMapping("/questions/{id}/self-answer")
+    public Result<SelfAnswer> saveSelfAnswer(@PathVariable Long id,
+                                             @RequestParam(defaultValue = "1") Long userId,
+                                             @RequestBody SelfAnswerRequest req) {
+        String content = req.content() == null ? "" : req.content().trim();
+        if (content.isEmpty()) {
+            throw new BusinessException(400, "答案内容不能为空");
+        }
+        if (!questionRepository.existsById(id)) {
+            throw new BusinessException(404, "题目不存在: " + id);
+        }
+        SelfAnswer sa = selfAnswerRepository.findByUserIdAndQuestionId(userId, id)
+                .orElseGet(SelfAnswer::new);
+        sa.setUserId(userId);
+        sa.setQuestionId(id);
+        sa.setContent(content);
+        return Result.ok(selfAnswerRepository.save(sa));
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/questions/{id}/self-answer")
+    public Result<java.util.Map<String, Object>> deleteSelfAnswer(
+            @PathVariable Long id, @RequestParam(defaultValue = "1") Long userId) {
+        selfAnswerRepository.findByUserIdAndQuestionId(userId, id)
+                .ifPresent(selfAnswerRepository::delete);
+        return Result.ok(java.util.Map.of("questionId", id));
+    }
 
     @PostMapping("/answers")
     public Result<SubmitAnswerResponse> submit(@Valid @RequestBody SubmitAnswerRequest request,

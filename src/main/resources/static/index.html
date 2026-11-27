@@ -821,10 +821,9 @@ textarea.answer-input:focus { outline:none; border-color:var(--brand); box-shado
           <textarea class="answer-input" id="p-answer" placeholder="写出你的答案..." oninput="autoResize(this)"></textarea>
           <div style="display:flex;gap:10px;margin-top:14px;align-items:center;flex-wrap:wrap;">
             <button class="btn btn-secondary" id="p-prev" disabled>← 上一题</button>
-            <button class="btn btn-primary" id="p-submit">提交批改</button>
             <button class="btn btn-secondary" id="p-save-self" title="只保存我写的内容，不调用 AI 批改，不影响评分/掌握度/错题本">仅保存</button>
             <button class="btn btn-secondary" id="p-next" disabled>下一题 →</button>
-            <span style="color:var(--text-muted);font-size:12px;margin-left:auto" id="p-mode-hint">AI 面试官 · 智谱 GLM-4-Flash</span>
+            <span style="color:var(--text-muted);font-size:12px;margin-left:auto" id="p-mode-hint">自主练习 · 手动保存答案</span>
           </div>
           <div id="p-self-answer"></div>
           <div id="p-result"></div>
@@ -1183,7 +1182,7 @@ const views = {
   dashboard: { title:'仪表盘', sub:'你的学习全景', load:loadDashboard },
   knowledge: { title:'知识库', sub:'点击卡片阅读知识卡', load:loadKnowledge },
   graph:     { title:'知识图谱', sub:'领域与知识点的结构化关系', load:loadGraph },
-  practice:  { title:'练习答题', sub:'AI 面试官为你实时批改', load:loadPractice },
+  practice:  { title:'练习答题', sub:'自主作答 · 手动保存答案', load:loadPractice },
   interview: { title:'模拟面试', sub:'限时组卷 · 交卷后统一评分', load:loadInterview },
   wrongbook: { title:'错题本', sub:'基于 SRS 的智能复习调度', load:loadWrongbook },
   history:   { title:'学习记录', sub:'答题历史与趋势复盘', load:loadHistory },
@@ -2286,7 +2285,6 @@ async function openQuestion(qid) {
 
   const q = await api(`/questions/${qid}`);
   currentQuestion = q;
-  practiceState.savedRecordId = null;
   $('#practicePicker').classList.add('hidden');
   $('#practiceArea').classList.remove('hidden');
   $('#p-qid').textContent = '#Q' + q.id;
@@ -2297,9 +2295,6 @@ async function openQuestion(qid) {
   $('#p-answer').readOnly = false;
   $('#p-result').innerHTML = '';
   $('#p-self-answer').innerHTML = '';
-  $('#p-submit').disabled = false;
-  $('#p-submit').textContent = '提交批改';
-  $('#p-submit').onclick = submitAnswer;
   $('#p-prev').onclick = goPrev;
   $('#p-next').onclick = goNext;
 
@@ -2307,7 +2302,7 @@ async function openQuestion(qid) {
   $('#p-answer').classList.toggle('hidden', objective);
   $('#p-save-self').classList.toggle('hidden', objective);
   $('#p-save-self').onclick = saveSelfAnswer;
-  $('#p-mode-hint').textContent = objective ? '系统判分 · 客观题' : 'AI 面试官 · 智谱 GLM-4-Flash';
+  $('#p-mode-hint').textContent = objective ? '自主练习 · 不提交判分' : '手动保存 · 不调用 AI 批改';
   renderOptions(q, objective);
   updateNavButtons();
   // 已批改过的题：直接展示上次结果，不重复调用 AI
@@ -2395,7 +2390,6 @@ function showSavedRecord(rec, objective) {
   const missList = (g.missedPoints||[]).map(s=>`<div class="rubric-item miss"><div class="rubric-dot"></div>${escapeHtml(s)}</div>`).join('');
   const wrongList = (g.wrongPoints||[]).map(s=>`<div class="rubric-item wrong"><div class="rubric-dot wrong"></div>${escapeHtml(s)}</div>`).join('');
   const hasDetail = g.detailedAnswer && g.detailedAnswer.trim();
-  practiceState.savedRecordId = rec.id;
 
   $('#p-result').innerHTML = `
     <div class="result-panel">
@@ -2433,12 +2427,9 @@ function showSavedRecord(rec, objective) {
       row.classList.add('disabled');
     });
   }
-  $('#p-submit').textContent = nextActionLabel();
-  $('#p-submit').disabled = false;
-  $('#p-submit').onclick = goNext;
 }
 
-/** 从「已批改」视图切回可作答状态 */
+/** 从历史批改结果切回答题编辑状态 */
 function resetToAnswer() {
   const objective = currentQuestion && isObjectiveType(currentQuestion.type);
   $('#p-result').innerHTML = '';
@@ -2447,9 +2438,6 @@ function resetToAnswer() {
   $('#p-options').querySelectorAll('.option-row').forEach(row => {
     row.classList.remove('disabled', 'selected');
   });
-  $('#p-submit').textContent = '提交批改';
-  $('#p-submit').disabled = false;
-  $('#p-submit').onclick = submitAnswer;
   if (!objective) $('#p-answer').focus();
 }
 
@@ -2471,38 +2459,6 @@ function renderOptions(q, objective) {
       row.classList.add('selected');
     }
   }));
-}
-
-function selectedOptions() {
-  return Array.from($('#p-options').querySelectorAll('.option-row.selected'))
-    .map(r => r.dataset.key).sort().join(',');
-}
-
-async function submitAnswer() {
-  const objective = currentQuestion && isObjectiveType(currentQuestion.type);
-  const ans = objective ? selectedOptions() : $('#p-answer').value.trim();
-  if (!ans) { alert(objective ? '请先选择答案' : '请先写一些东西'); return; }
-  // 简答题重复提交会再次调用大模型批改，先确认避免误耗额度
-  if (!objective && practiceState.savedRecordId &&
-      !confirm('该题此前已批改过，重新提交会再次调用 AI 批改（消耗额度），继续吗？')) {
-    return;
-  }
-  $('#p-submit').disabled = true;
-  $('#p-submit').innerHTML = objective
-    ? '<span class="ai-grading"><span class="ai-dot"></span> 判分中...</span>'
-    : '<span class="ai-grading"><span class="ai-dot"></span> AI 面试官正在批改...</span>';
-  try {
-    const res = await apiPost(`/practice/answers?userId=${USER_ID}`, {
-      questionId: currentQuestion.id,
-      userAnswer: ans,
-      durationSeconds: 0
-    });
-    renderResult(res);
-  } catch(e) {
-    $('#p-result').innerHTML = `<div class="result-panel"><div class="result-comment" style="color:var(--danger)">提交失败：${e.message}</div></div>`;
-    $('#p-submit').disabled = false;
-    $('#p-submit').textContent = '再试一次';
-  }
 }
 
 function nextActionLabel() {
@@ -2559,65 +2515,6 @@ function goNext() {
   $('#practicePicker').classList.remove('hidden');
 }
 
-function renderResult(res) {
-  const g = res.grading || {};
-  const cls = res.score >= 80 ? '' : res.score >= 60 ? 'warn' : 'fail';
-  const strengthList = (g.strengths||[]).map(s=>`<div class="rubric-item hit"><div class="rubric-dot hit"></div>${escapeHtml(s)}</div>`).join('');
-  const missList = (g.missedPoints||[]).map(s=>`<div class="rubric-item miss"><div class="rubric-dot"></div>${escapeHtml(s)}</div>`).join('');
-  const wrongList = (g.wrongPoints||[]).map(s=>`<div class="rubric-item wrong"><div class="rubric-dot wrong"></div>${escapeHtml(s)}</div>`).join('');
-  // 客观题默认只有本地拼接的简版解析（"正确答案：X / 选项解析"）
-  // 答对时只保留简版，不自动调用 AI 生成长篇详解；答错或简答题才自动补全
-  const staticDetail = !g.detailedAnswer || /^\s*正确答案：/.test(g.detailedAnswer);
-  const qid = currentQuestion ? currentQuestion.id : null;
-  const objective = currentQuestion && isObjectiveType(currentQuestion.type);
-  const answeredCorrect = objective && res.score >= 100;
-  const autoFetchDetail = staticDetail && qid != null && !answeredCorrect;
-  const detailBlock = `
-    <div class="rubric-section" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:14px">
-      <div class="rubric-title">📖 标准详解</div>
-      <div class="md-body" data-detail-body="${qid == null ? '' : qid}">${g.detailedAnswer ? renderMd(g.detailedAnswer) : ''}</div>
-      ${autoFetchDetail ? `<div class="ai-grading" data-detail-hint><span class="ai-dot"></span> AI 正在生成详细解析…</div>` : ''}
-      ${staticDetail && answeredCorrect ? `<div class="detail-opt-in">答对了，只显示简要解析。需要长篇详解可手动生成（会消耗额度）：<button class="btn btn-secondary btn-sm" onclick="fetchQuestionExplain(${qid})">生成完整详解</button></div>` : ''}
-    </div>`;
-  $('#p-result').innerHTML = `
-    <div class="result-panel">
-      <div class="result-score-row">
-        <div class="score-circle ${cls}">${res.score}</div>
-        <div>
-          <div class="result-comment">${escapeHtml(g.comment || '—')}</div>
-          <div style="font-size:12px;color:var(--text-muted)">${objective ? '系统判分 · 客观题' : 'AI 面试官 · 智谱 GLM-4-Flash'}</div>
-        </div>
-      </div>
-      ${strengthList?`<div class="rubric-section"><div class="rubric-title">✓ 命中要点</div>${strengthList}</div>`:''}
-      ${missList?`<div class="rubric-section"><div class="rubric-title">○ 待补强要点（部分命中 / 未覆盖）</div>${missList}</div>`:''}
-      ${wrongList?`<div class="rubric-section"><div class="rubric-title">✗ 错误之处</div>${wrongList}</div>`:''}
-      ${detailBlock}
-    </div>`;
-  renderMermaidAfter($('#p-result'));
-  if (autoFetchDetail) fetchQuestionExplain(qid);
-  $('#p-submit').textContent = nextActionLabel();
-  $('#p-submit').disabled = false;
-  $('#p-submit').onclick = goNext;
-}
-
-/** 拉取/复用该题的 AI 详解并填入当前结果面板（命中缓存不产生费用） */
-function fetchQuestionExplain(qid) {
-  const body = document.querySelector(`#p-result [data-detail-body="${qid}"]`);
-  const hint = document.querySelector('#p-result [data-detail-hint]');
-  const optIn = document.querySelector('#p-result .detail-opt-in');
-  if (hint) hint.innerHTML = '<span class="ai-dot"></span> AI 正在生成详细解析…';
-  if (optIn) optIn.remove();
-  api(`/practice/questions/${qid}/explain`)
-    .then(txt => {
-      if (!body || !body.isConnected || !txt) return;
-      body.innerHTML = renderMd(txt);
-      if (hint && hint.isConnected) hint.remove();
-      renderMermaidAfter(body);
-    })
-    .catch(e => {
-      if (hint && hint.isConnected) hint.textContent = '详细解析生成失败：' + e.message + '（可稍后重试）';
-    });
-}
 function autoResize(el) { el.style.height='auto'; el.style.height = Math.min(el.scrollHeight,300)+'px'; }
 
 // === MOCK INTERVIEW ===

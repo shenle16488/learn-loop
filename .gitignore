@@ -18,3 +18,7 @@ mvnw.cmd
 # 本地运维临时脚本与日志备份
 /*.ps1
 *.log.bak-*
+
+# Python 审计脚本缓存
+__pycache__/
+*.py[cod]

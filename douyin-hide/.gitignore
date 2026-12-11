@@ -1,0 +1,14 @@
+# 浏览器用户数据（体积大，含登录缓存）
+.profile/
+
+# 依赖
+node_modules/
+
+# 登录态（含 Cookie，禁止提交）
+state.json
+
+# 运行产物与调试文件
+shots/
+progress.json
+summary.json
+probe*.js
